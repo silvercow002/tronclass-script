@@ -20,22 +20,22 @@ config:
 operating:
   0:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
   1:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
   2:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
   3:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
   4:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
   5:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
   6:
     enable: True
-    range: ["9:00", "17:00"]
+    range: ["8:00", "17:00"]
