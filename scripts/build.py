@@ -2,8 +2,6 @@
 
 import argparse
 import hashlib
-import importlib.util
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,12 +22,6 @@ def main():
     build_dir.mkdir(exist_ok=True)
     release_dir.mkdir(exist_ok=True)
 
-    # DdddOcr() with default options only loads common_old.onnx; skipping the
-    # unused beta (common.onnx) and detection (common_det.onnx) models saves ~70 MB.
-    ocr_model = Path(importlib.util.find_spec('ddddocr').origin).parent / 'common_old.onnx'
-    # Do not use --strip: it corrupts patchelf-modified manylinux libraries
-    # (e.g. numpy's bundled OpenBLAS: "ELF load command ... not page-aligned").
-
     subprocess.run([
         sys.executable, '-m', 'PyInstaller',
         '--noconfirm', '--clean', '--onefile', '--console', '--noupx',
@@ -40,27 +32,14 @@ def main():
           for arg in ('--exclude-module', module)],
         '--name', 'troNTOU',
         '--paths', str(root / 'troNTOU'),
-        '--paths', str(root / 'scripts' / 'stubs'),
         '--specpath', str(build_dir),
         '--workpath', str(build_dir / 'pyinstaller'),
         '--distpath', str(dist_dir),
-        '--add-data', f'{ocr_model}{os.pathsep}ddddocr',
-        '--collect-binaries', 'onnxruntime',
         str(root / 'troNTOU' / 'main.py'),
     ], cwd=root, check=True)
 
-    # Verify that OCR classification works end-to-end with the cv2 stub before packaging.
-    from io import BytesIO
-    from PIL import Image
-    sys.path.insert(0, str(root / 'scripts' / 'stubs'))
-    sys.path.insert(0, str(root / 'troNTOU'))
-    from tron import Tronclass
-    buf = BytesIO()
-    Image.new('RGB', (100, 40), color='white').save(buf, format='JPEG')
-    Tronclass.OCR.classification(buf.getvalue())
-
     executable = dist_dir / ('troNTOU.exe' if sys.platform == 'win32' else 'troNTOU')
-    # Loads the bundled OCR model, cv2 stub, and native libraries without signing in.
+    # Smoke-test the bundled executable without signing in.
     subprocess.run([str(executable), '--help'], cwd=dist_dir, check=True, timeout=120)
 
     name = f'troNTOU-{args.target}'
