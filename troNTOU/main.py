@@ -205,6 +205,10 @@ def main(argv=None):
     parser.add_argument(
         '--rollcall-id', help='Fetch one rollcall detail and exit without submitting an answer',
     )
+    test_subparser = parser.add_argument(
+        '--test', help='test with self '
+    )
+    
     args = parser.parse_args(argv)
     app_dir = (
         Path(sys.executable).resolve().parent

@@ -1,9 +1,7 @@
 import requests
 import random 
 import string
-import re
 import json
-from ddddocr import DdddOcr
 from tenacity import retry, retry_if_exception_type, wait_random
 import logging
 
@@ -28,10 +26,7 @@ retry_request = retry(
 
 class Tronclass:
     TRON = 'https://tronclass.ntou.edu.tw'
-    CAPTCAHJPG = 'https://tccas.ntou.edu.tw/cas/captcha.jpg'
-    PATTERN = re.compile(r'(LT[^"]+)')
-    REQUEST_TIMEOUT = (10, 30)
-    OCR = DdddOcr(show_ad=False)
+    CAS_TICKETS = 'https://tccas.ntou.edu.tw/cas/v1/tickets'
 
     def __init__(self, config):
         logging.debug("start init client")
@@ -45,7 +40,6 @@ class Tronclass:
         self.session: requests.Session | None = None
         self.rcid: int | str | None = None
         self.num_code: str | None = None
-        self.ocr = self.OCR
         logging.debug('init complete')
 
 
@@ -78,41 +72,48 @@ class Tronclass:
         self.counter += 1
         self.set_session()
 
-        # get LT-xxxxx token and save redirect url
-        lt_page = self.session.get(
-            url=f'{Tronclass.TRON}/login?next=/user/index',
-            timeout=self.REQUEST_TIMEOUT,
-        )
-        lt_match = Tronclass.PATTERN.search(lt_page.text)
-        lt = lt_match.group(0)
+        service_url = f'{Tronclass.TRON}/api/profile'
 
-        # using ocr to get captcha
-        rawtxt = self.ocr.classification(
-            self.session.get(
-                url=Tronclass.CAPTCAHJPG,
-                timeout=self.REQUEST_TIMEOUT,
-            ).content
-        )
-        captcah = re.sub(r'[^0-9]', '', rawtxt)
+        try:
+            # 1. request TGT
+            tgt_resp = self.session.post(
+                url=Tronclass.CAS_TICKETS,
+                data={
+                    'username': self.config.account.user,
+                    'password': self.config.account.passwd,
+                },
+            )
+        except requests.HTTPError as err:
+            if err.response is not None and err.response.status_code in (400, 401):
+                logging.warning('login rejected | %s', self.counter)
+                raise LoginFaild() from err
+            raise
 
-        payload = {
-            'username': self.config.account.user,
-            'password': self.config.account.passwd,
-            'captcha': captcah,
-            'lt': lt,
-            'execution': 'e1s1',
-            '_eventId': 'submit',
-            'submit': '登錄'
-        }
-
-        resp = self.session.post(
-            url=lt_page.url,
-            data=payload,
-            timeout=self.REQUEST_TIMEOUT,
-        )
-        if 'forget-password' in resp.text:
-            logging.warning('login rejected | %s', self.counter)
+        tgt_url = tgt_resp.headers.get('Location')
+        if not tgt_url:
+            logging.warning('login rejected (missing TGT Location) | %s', self.counter)
             raise LoginFaild()
+
+        # 2. request service ticket (ST)
+        st_resp = self.session.post(
+            url=tgt_url,
+            data={'service': service_url},
+        )
+        st = st_resp.text.strip()
+        if not st:
+            logging.warning('login rejected (empty service ticket) | %s', self.counter)
+            raise LoginFaild()
+
+        # 3. establish session cookies
+        resp = self.session.get(
+            url=service_url,
+            params={'ticket': st},
+        )
+        try:
+            resp.json()
+        except ValueError as err:
+            logging.warning('login rejected (invalid profile response) | %s', self.counter)
+            raise LoginFaild() from err
 
         logging.info('login succeeded')
         return
@@ -125,7 +126,6 @@ class Tronclass:
     def re_visited(self) -> VisitedCourses:
         resp = self.session.get(
             url = f'{Tronclass.TRON}/api/user/recently-visited-courses',
-            timeout=self.REQUEST_TIMEOUT,
         )
         ret = VisitedCourses.model_validate_json(resp.text)
         logging.debug(ret)
@@ -135,7 +135,6 @@ class Tronclass:
     def rollcall(self) -> Rollcall:
         resp = self.session.get(
             url=f'{Tronclass.TRON}/api/radar/rollcalls?api_version=1.1.0',
-            timeout=self.REQUEST_TIMEOUT,
         )
         ret = Rollcall.model_validate_json(resp.text)
         logging.debug(ret)
@@ -148,7 +147,6 @@ class Tronclass:
         self.num_code = None
         resp = self.session.get(
             url = f'{Tronclass.TRON}/api/rollcall/{id}/student_rollcalls',
-            timeout=self.REQUEST_TIMEOUT,
         )
         ret = StudentRollcall.model_validate_json(resp.text)
         self.num_code = ret.number_code
@@ -167,7 +165,6 @@ class Tronclass:
                 "deviceId": self.device_id,
                 "numberCode": ans
             },
-            timeout=self.REQUEST_TIMEOUT,
         )
         return json.loads(resp.text)
 
@@ -177,7 +174,6 @@ class Tronclass:
         resp = self.session.put(
             url=f'{Tronclass.TRON}/api/rollcall/{id}/answer',
             json={},
-            timeout=self.REQUEST_TIMEOUT,
         )
         return json.loads(resp.text)
     
@@ -187,33 +183,28 @@ class Tronclass:
         resp = self.session.put(
             url=f'{Tronclass.TRON}/api/rollcall/{id}/answer_self_registration_rollcall',
             json={},
-            timeout=self.REQUEST_TIMEOUT,
         )
         return json.loads(resp.text)
 
-    # resource
-    # @retry_request
+    @retry_request
+    def test_put(self, url, payload) -> dict:
+        resp = self.session.post(
+            url = f'{Tronclass.TRON}/{url}',
+            json=payload,
+        )
+        return json.loads(resp.txt)
 
-    # def resources(self, page='1', size='20'):
-    #     payload = {
-    #         "conditions": {
-    #             "keyword":"",
-    #             "includeSlides":"false",
-    #             "limitTypes":
-    #                 [
-    #                     "file","video","document","image","audio","scorm","evercam","swf","wmpkg","link"
-    #                 ],
-    #             "fileType":"all",
-    #             "parentId":0,
-    #             "sourceType":"MyResourcesFile",
-    #             "no-intercept":"true"
-    #         },
-    #         "page": page,
-    #         "page_size": size
-    #     }
-    #     resp = self.session.get(
-    #         url=f'{Tronclass.TRON}/api/usr/resources',
-    #         params=payload
-    #     )    
-    #     return json.loads(resp.text)
-
+    @retry_request
+    def test_post(self, url, payload) -> dict:
+        resp = self.session.post(
+            url = f'{Tronclass.TRON}/{url}',
+            json=payload,
+        )
+        return json.loads(resp.txt)
+    
+    @retry_request
+    def test_get(self, url) -> dict:
+        resp =self.session.get(
+            url = f'{Tronclass.TRON}/{url}',
+        )
+        return json.loads(resp.txt)
