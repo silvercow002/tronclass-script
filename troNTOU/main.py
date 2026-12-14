@@ -210,11 +210,11 @@ def main(argv=None):
     )
     
     args = parser.parse_args(argv)
-    app_dir = (
-        Path(sys.executable).resolve().parent
-        if getattr(sys, 'frozen', False) or '__compiled__' in globals()
-        else Path(__file__).resolve().parent.parent
-    )
+    if getattr(sys, 'frozen', False) or '__compiled__' in globals():
+        exe_dir = Path(sys.executable).resolve().parent
+        app_dir = exe_dir.parent if exe_dir.name == 'runtime' else exe_dir
+    else:
+        app_dir = Path(__file__).resolve().parent.parent
     config_path = args.config or app_dir / 'config.yaml'
     with config_path.open('r', encoding='utf-8') as file:
         config = Config.model_validate(yaml.safe_load(file))

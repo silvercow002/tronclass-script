@@ -1,3 +1,4 @@
+"""Build a portable standalone directory and archive with a credential-free config."""
 
 import argparse
 import hashlib
@@ -13,6 +14,84 @@ EXCLUDED_MODULES = (
     'sqlite3', 'xmlrpc', 'pdb', 'bdb', 'curses', 'venv', 'ensurepip',
     'idlelib', 'turtle',
 )
+
+WINDOWS_LAUNCHER_C = r"""
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#include <windows.h>
+
+int wmain(void) {
+    wchar_t target[MAX_PATH + 32];
+    DWORD len = GetModuleFileNameW(NULL, target, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) {
+        return 1;
+    }
+    while (len > 0 && target[len - 1] != L'\\' && target[len - 1] != L'/') {
+        len--;
+    }
+    target[len] = L'\0';
+    lstrcatW(target, L"runtime\\troNTOU.exe");
+
+    LPWSTR raw_cmd = GetCommandLineW();
+    DWORD cmd_len = lstrlenW(raw_cmd) + 1;
+    LPWSTR cmd_copy = (LPWSTR)HeapAlloc(GetProcessHeap(), 0, cmd_len * sizeof(wchar_t));
+    if (!cmd_copy) {
+        return 1;
+    }
+    lstrcpyW(cmd_copy, raw_cmd);
+
+    SetConsoleCtrlHandler(NULL, TRUE);
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    si.cb = sizeof(si);
+    ZeroMemory(&pi, sizeof(pi));
+
+    if (!CreateProcessW(target, cmd_copy, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        DWORD err = GetLastError();
+        HeapFree(GetProcessHeap(), 0, cmd_copy);
+        return (int)err;
+    }
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    HeapFree(GetProcessHeap(), 0, cmd_copy);
+    return (int)exit_code;
+}
+"""
+
+
+def find_windows_gcc() -> str:
+    """Locate gcc on PATH or inside Nuitka's downloaded MinGW64 cache."""
+    gcc = shutil.which('gcc')
+    if gcc:
+        return gcc
+    local_app_data = os.environ.get('LOCALAPPDATA')
+    if local_app_data:
+        cache_dir = Path(local_app_data) / 'Nuitka' / 'Nuitka' / 'Cache' / 'downloads'
+        if cache_dir.exists():
+            for candidate in cache_dir.rglob('gcc.exe'):
+                return str(candidate)
+    raise FileNotFoundError('Could not locate gcc.exe to compile the Windows launcher')
+
+
+def build_windows_launcher(build_dir: Path, output_path: Path) -> None:
+    """Compile a minimal native launcher that delegates to runtime\\troNTOU.exe."""
+    src_path = build_dir / 'launcher.c'
+    src_path.write_text(WINDOWS_LAUNCHER_C, encoding='utf-8')
+    gcc = find_windows_gcc()
+    subprocess.run(
+        [gcc, '-municode', '-Os', '-s', str(src_path), '-o', str(output_path)],
+        check=True,
+    )
 
 
 def strip_linux_binaries(dist_folder: Path, executable: Path) -> None:
@@ -68,21 +147,31 @@ def main():
     ]
     subprocess.run(cmd, cwd=root, env=env, check=True)
 
-    executable = nuitka_dist / exe_name
+    runtime_binary = nuitka_dist / exe_name
     if sys.platform.startswith('linux'):
-        strip_linux_binaries(nuitka_dist, executable)
-
-    # Smoke-test the standalone binary without signing in.
-    subprocess.run([str(executable), '--help'], cwd=nuitka_dist, check=True, timeout=120)
+        strip_linux_binaries(nuitka_dist, runtime_binary)
 
     name = f'troNTOU-{args.target}'
     package_dir = build_dir / 'packages' / name
     if package_dir.exists():
         shutil.rmtree(package_dir)
-    shutil.copytree(nuitka_dist, package_dir, symlinks=True)
+    package_dir.mkdir(parents=True, exist_ok=True)
+
+    runtime_dir = package_dir / 'runtime'
+    shutil.copytree(nuitka_dist, runtime_dir, symlinks=True)
+
+    launcher_path = package_dir / exe_name
+    if sys.platform == 'win32':
+        build_windows_launcher(build_dir, launcher_path)
+    else:
+        os.symlink(f'runtime/{exe_name}', launcher_path)
+
     # Never copy the user's config.yaml into a downloadable artifact.
     shutil.copy2(root / 'config.example.yaml', package_dir / 'config.yaml')
     shutil.copy2(root / 'README.md', package_dir / 'README.md')
+
+    # Smoke-test via the outer launcher without signing in.
+    subprocess.run([str(launcher_path), '--help'], cwd=package_dir, check=True, timeout=120)
 
     archive = Path(shutil.make_archive(
         str(release_dir / name),
