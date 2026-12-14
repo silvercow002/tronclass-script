@@ -11,7 +11,7 @@ import sys
 EXCLUDED_MODULES = (
     'tkinter', 'unittest', 'doctest', 'pydoc_data', 'pydoc', 'test', 'lib2to3',
     'sqlite3', 'xmlrpc', 'pdb', 'bdb', 'curses', 'venv', 'ensurepip',
-    'idlelib', 'turtle', 'multiprocessing',
+    'idlelib', 'turtle',
 )
 
 
