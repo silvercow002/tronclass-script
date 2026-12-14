@@ -212,7 +212,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     app_dir = (
         Path(sys.executable).resolve().parent
-        if getattr(sys, 'frozen', False)
+        if getattr(sys, 'frozen', False) or '__compiled__' in globals()
         else Path(__file__).resolve().parent.parent
     )
     config_path = args.config or app_dir / 'config.yaml'
